@@ -158,6 +158,21 @@ async fn u64_histogram_is_exported() {
 }
 
 #[tokio::test]
+async fn u64_histogram_is_exported_i64_at_instrumentation_point() {
+    let (subscriber, exporter) = init_subscriber(
+        "abcdefg".to_string(),
+        InstrumentKind::Histogram,
+        9_u64,
+        None,
+    );
+
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info!(histogram.abcdefg = 9);
+        exporter.export().unwrap();
+    });
+}
+
+#[tokio::test]
 async fn f64_histogram_is_exported() {
     let (subscriber, exporter) = init_subscriber(
         "abcdefg_racecar".to_string(),

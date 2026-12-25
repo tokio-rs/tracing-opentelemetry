@@ -234,6 +234,17 @@ impl Visit for MetricVisitor<'_> {
         } else if let Some(metric_name) = field.name().strip_prefix(METRIC_PREFIX_COUNTER) {
             self.visited_metrics
                 .push((metric_name, InstrumentType::UpDownCounterI64(value)));
+        } else if let Some(metric_name) = field.name().strip_prefix(METRIC_PREFIX_HISTOGRAM) {
+            // OpenTelemetry has no `i64` histogram, and an integer literal arrives here as `i64`.
+            if let Ok(value) = u64::try_from(value) {
+                self.visited_metrics
+                    .push((metric_name, InstrumentType::HistogramU64(value)));
+            } else {
+                eprintln!(
+                    "[tracing-opentelemetry]: Received Histogram metric, but \
+                    provided i64: {value} is negative. Ignoring this metric."
+                );
+            }
         } else {
             self.attributes.push(KeyValue::new(field.name(), value));
         }
@@ -295,7 +306,7 @@ impl Visit for MetricVisitor<'_> {
 /// info!(counter.xyz = 1.1);
 ///
 /// info!(histogram.qux = 1);
-/// info!(histogram.abc = -1);
+/// info!(histogram.abc = -1.5);
 /// info!(histogram.def = 1.1);
 ///
 /// info!(gauge.foo = 1);
@@ -343,6 +354,9 @@ impl Visit for MetricVisitor<'_> {
 /// // overflow. An error is printed to stderr, and the metric is dropped.
 /// info!(counter.baz = (i64::MAX as u64) + 1)
 /// ```
+///
+/// Histograms record integers as `u64`. A negative integer is dropped with an
+/// error on stderr, so record a histogram that can go below zero as `f64`.
 ///
 /// # Attributes
 ///

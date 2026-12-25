@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- export `histogram.` fields recorded as `i64`, which includes plain integer literals, as `u64`
+  histograms instead of turning them into attributes. A negative value is dropped with an
+  error on stderr.
 - record `u64`, `i128` and `u128` fields as OpenTelemetry integers instead of stringifying them,
   on both events and span attributes. Since `opentelemetry::Value` has no unsigned or 128-bit
   variant, values outside the `i64` range are still recorded as strings rather than being wrapped
