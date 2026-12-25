@@ -226,7 +226,25 @@ struct SpanBuilderUpdates {
     attributes: Option<Vec<KeyValue>>,
 }
 
+/// `otel.status_code = "error"` carries no description, so it must not erase one already set
+/// by `otel.status_description` or an error event. The crate docs pair the two fields, so
+/// their order must not matter.
+fn merge_status(current: &mut Status, new: Status) {
+    let keeps_description = matches!(current, Status::Error { .. })
+        && matches!(&new, Status::Error { description } if description.is_empty());
+    if !keeps_description {
+        *current = new;
+    }
+}
+
 impl SpanBuilderUpdates {
+    fn set_status(&mut self, status: Status) {
+        match &mut self.status {
+            Some(current) => merge_status(current, status),
+            None => self.status = Some(status),
+        }
+    }
+
     fn update(self, span_builder: &mut SpanBuilder, s: &mut Status) {
         let Self {
             name,
@@ -242,7 +260,7 @@ impl SpanBuilderUpdates {
             span_builder.span_kind = Some(span_kind);
         }
         if let Some(status) = status {
-            *s = status;
+            merge_status(s, status);
         }
         if let Some(attributes) = attributes {
             if let Some(builder_attributes) = &mut span_builder.attributes {
@@ -624,10 +642,10 @@ impl field::Visit for SpanAttributeVisitor<'_> {
         match field.name() {
             SPAN_NAME_FIELD => self.span_builder_updates.name = Some(value.to_string().into()),
             SPAN_KIND_FIELD => self.span_builder_updates.span_kind = str_to_span_kind(value),
-            SPAN_STATUS_CODE_FIELD => self.span_builder_updates.status = Some(str_to_status(value)),
-            SPAN_STATUS_DESCRIPTION_FIELD => {
-                self.span_builder_updates.status = Some(otel::Status::error(value.to_string()))
-            }
+            SPAN_STATUS_CODE_FIELD => self.span_builder_updates.set_status(str_to_status(value)),
+            SPAN_STATUS_DESCRIPTION_FIELD => self
+                .span_builder_updates
+                .set_status(otel::Status::error(value.to_string())),
             _ => self.record(KeyValue::new(field.name(), value.to_string())),
         }
     }
@@ -642,12 +660,12 @@ impl field::Visit for SpanAttributeVisitor<'_> {
             SPAN_KIND_FIELD => {
                 self.span_builder_updates.span_kind = str_to_span_kind(&format!("{value:?}"))
             }
-            SPAN_STATUS_CODE_FIELD => {
-                self.span_builder_updates.status = Some(str_to_status(&format!("{value:?}")))
-            }
-            SPAN_STATUS_DESCRIPTION_FIELD => {
-                self.span_builder_updates.status = Some(otel::Status::error(format!("{value:?}")))
-            }
+            SPAN_STATUS_CODE_FIELD => self
+                .span_builder_updates
+                .set_status(str_to_status(&format!("{value:?}"))),
+            SPAN_STATUS_DESCRIPTION_FIELD => self
+                .span_builder_updates
+                .set_status(otel::Status::error(format!("{value:?}"))),
             _ => self.record(KeyValue::new(
                 Key::new(field.name()),
                 Value::String(format!("{value:?}").into()),
@@ -1839,6 +1857,42 @@ mod tests {
 
         let recorded_status = tracer.with_data(|data| data.status.clone());
         assert_eq!(recorded_status, otel::Status::Ok)
+    }
+
+    #[test]
+    fn span_status_code_keeps_description() {
+        let mut tracer = TestTracer::default();
+        let subscriber = tracing_subscriber::registry().with(layer().with_tracer(tracer.clone()));
+
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug_span!(
+                "request",
+                otel.status_description = "message",
+                otel.status_code = "error"
+            );
+        });
+
+        let recorded_status = tracer.with_data(|data| data.status.clone());
+        assert_eq!(recorded_status, otel::Status::error("message"))
+    }
+
+    #[test]
+    fn recorded_status_code_keeps_description() {
+        let mut tracer = TestTracer::default();
+        let subscriber = tracing_subscriber::registry().with(layer().with_tracer(tracer.clone()));
+
+        tracing::subscriber::with_default(subscriber, || {
+            let span = tracing::debug_span!(
+                "request",
+                otel.status_code = tracing::field::Empty,
+                otel.status_description = tracing::field::Empty
+            );
+            span.record("otel.status_description", "message");
+            span.record("otel.status_code", "error");
+        });
+
+        let recorded_status = tracer.with_data(|data| data.status.clone());
+        assert_eq!(recorded_status, otel::Status::error("message"))
     }
 
     #[test]
