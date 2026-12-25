@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- keep the status description when `otel.status_code = "error"` is recorded after
+  `otel.status_description` while the span is still being built.
 - record `u64`, `i128` and `u128` fields as OpenTelemetry integers instead of stringifying them,
   on both events and span attributes. Since `opentelemetry::Value` has no unsigned or 128-bit
   variant, values outside the `i64` range are still recorded as strings rather than being wrapped
